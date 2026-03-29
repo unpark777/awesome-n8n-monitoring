@@ -1,0 +1,185 @@
+{
+  "name": "Google Sheets Report Generator (DB → Weekly Report)",
+  "nodes": [
+    {
+      "name": "Weekly Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [250, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [1],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "name": "Query Weekly Data",
+      "type": "n8n-nodes-base.postgres",
+      "position": [450, 300],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  date_trunc('day', created_at) AS day,\n  COUNT(*) AS total_records,\n  COUNT(*) FILTER (WHERE status = 'success') AS success_count,\n  COUNT(*) FILTER (WHERE status = 'error') AS error_count,\n  ROUND(AVG(duration_ms)::numeric, 0) AS avg_duration_ms\nFROM executions\nWHERE created_at >= NOW() - INTERVAL '7 days'\nGROUP BY day\nORDER BY day;"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Calculate Summary",
+      "type": "n8n-nodes-base.code",
+      "position": [650, 300],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst totalRecords = rows.reduce((sum, r) => sum + (r.total_records || 0), 0);\nconst totalSuccess = rows.reduce((sum, r) => sum + (r.success_count || 0), 0);\nconst totalErrors = rows.reduce((sum, r) => sum + (r.error_count || 0), 0);\nconst avgDuration = rows.length > 0\n  ? Math.round(rows.reduce((sum, r) => sum + (r.avg_duration_ms || 0), 0) / rows.length)\n  : 0;\nconst successRate = totalRecords > 0\n  ? ((totalSuccess / totalRecords) * 100).toFixed(1)\n  : '0.0';\n\nconst weekStart = new Date();\nweekStart.setDate(weekStart.getDate() - 7);\nconst weekEnd = new Date();\n\nconst reportRows = rows.map(r => ({\n  date: r.day ? new Date(r.day).toISOString().split('T')[0] : '',\n  total: r.total_records || 0,\n  success: r.success_count || 0,\n  errors: r.error_count || 0,\n  avg_ms: r.avg_duration_ms || 0\n}));\n\nreturn {\n  json: {\n    weekStart: weekStart.toISOString().split('T')[0],\n    weekEnd: weekEnd.toISOString().split('T')[0],\n    totalRecords,\n    totalSuccess,\n    totalErrors,\n    successRate: successRate + '%',\n    avgDuration: avgDuration + 'ms',\n    dailyBreakdown: reportRows\n  }\n};"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Write Header Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [850, 200],
+      "parameters": {
+        "operation": "append",
+        "sheetId": {
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "A": "=Weekly Report: {{$json.weekStart}} ~ {{$json.weekEnd}}",
+            "B": "Total: {{$json.totalRecords}}",
+            "C": "Success: {{$json.totalSuccess}}",
+            "D": "Errors: {{$json.totalErrors}}",
+            "E": "Rate: {{$json.successRate}}",
+            "F": "Avg: {{$json.avgDuration}}"
+          }
+        }
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Write Daily Rows",
+      "type": "n8n-nodes-base.code",
+      "position": [850, 400],
+      "parameters": {
+        "jsCode": "const data = $input.item.json;\nconst rows = data.dailyBreakdown || [];\nreturn rows.map(r => ({\n  json: {\n    Date: r.date,\n    Total: r.total,\n    Success: r.success,\n    Errors: r.errors,\n    'Avg Duration (ms)': r.avg_ms\n  }\n}));"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Append Daily Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [1050, 400],
+      "parameters": {
+        "operation": "append",
+        "sheetId": {
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Report to RootBrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1050, 200],
+      "parameters": {
+        "url": "https://rootbrief.com/api/webhooks/free",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "template.execution"
+            },
+            {
+              "name": "template",
+              "value": "google-sheets-report-generator"
+            },
+            {
+              "name": "status",
+              "value": "success"
+            },
+            {
+              "name": "total_records",
+              "value": "={{$json.totalRecords}}"
+            },
+            {
+              "name": "success_rate",
+              "value": "={{$json.successRate}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Weekly Schedule": {
+      "main": [
+        [
+          {
+            "node": "Query Weekly Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Weekly Data": {
+      "main": [
+        [
+          {
+            "node": "Calculate Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Summary": {
+      "main": [
+        [
+          {
+            "node": "Write Header Row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Write Daily Rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Report to RootBrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Daily Rows": {
+      "main": [
+        [
+          {
+            "node": "Append Daily Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

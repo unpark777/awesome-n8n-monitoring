@@ -1,0 +1,197 @@
+{
+  "name": "Social Media Content Repurposer",
+  "nodes": [
+    {
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "position": [250, 300],
+      "parameters": {
+        "path": "repurpose",
+        "httpMethod": "POST"
+      },
+      "typeVersion": 2,
+      "webhookId": "repurpose-content"
+    },
+    {
+      "name": "Fetch Blog Content",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [450, 300],
+      "parameters": {
+        "url": "={{$json.body.url}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Extract Text",
+      "type": "n8n-nodes-base.code",
+      "position": [650, 300],
+      "parameters": {
+        "jsCode": "const html = $input.item.json.data || $input.item.json.body || '';\nconst text = html.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();\nconst title = (html.match(/<title>([^<]*)<\\/title>/i) || ['', 'Untitled'])[1];\nconst excerpt = text.substring(0, 1500);\nreturn { json: { title, excerpt, originalUrl: $input.item.json.body?.url || '' } };"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Generate Platform Captions",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "position": [850, 300],
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a social media expert. Based on this blog post, create captions for 3 platforms.\n\nTitle: {{$json.title}}\nContent: {{$json.excerpt}}\n\nReturn JSON with:\n- twitter: caption under 280 chars with relevant hashtags\n- linkedin: professional 2-3 paragraph post with emojis\n- instagram: engaging caption with 10-15 hashtags at the end\n\nEach should have a unique tone matching the platform."
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.8
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "Parse Captions",
+      "type": "n8n-nodes-base.code",
+      "position": [1050, 300],
+      "parameters": {
+        "jsCode": "const raw = $input.item.json.message?.content || $input.item.json.text || '{}';\ntry {\n  const parsed = JSON.parse(raw);\n  return { json: { ...parsed, title: $('Extract Text').item.json.title, originalUrl: $('Extract Text').item.json.originalUrl } };\n} catch (e) {\n  return { json: { twitter: raw.substring(0, 280), linkedin: raw, instagram: raw, title: 'Parse Error' } };\n}"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Post to Twitter",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1250, 150],
+      "parameters": {
+        "url": "https://api.twitter.com/2/tweets",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"text\":\"{{$json.twitter}}\"}"
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Post to LinkedIn",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1250, 300],
+      "parameters": {
+        "url": "https://api.linkedin.com/v2/ugcPosts",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"author\":\"urn:li:person:YOUR_ID\",\"lifecycleState\":\"PUBLISHED\",\"specificContent\":{\"com.linkedin.ugc.ShareContent\":{\"shareCommentary\":{\"text\":\"{{$json.linkedin}}\"},\"shareMediaCategory\":\"NONE\"}},\"visibility\":{\"com.linkedin.ugc.MemberNetworkVisibility\":\"PUBLIC\"}}"
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Report to RootBrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1250, 450],
+      "parameters": {
+        "url": "https://rootbrief.com/api/webhooks/free",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "template.execution"
+            },
+            {
+              "name": "template",
+              "value": "social-media-repurposer"
+            },
+            {
+              "name": "status",
+              "value": "success"
+            },
+            {
+              "name": "post_title",
+              "value": "={{$json.title}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Blog Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Blog Content": {
+      "main": [
+        [
+          {
+            "node": "Extract Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Text": {
+      "main": [
+        [
+          {
+            "node": "Generate Platform Captions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Platform Captions": {
+      "main": [
+        [
+          {
+            "node": "Parse Captions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Captions": {
+      "main": [
+        [
+          {
+            "node": "Post to Twitter",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post to LinkedIn",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Report to RootBrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

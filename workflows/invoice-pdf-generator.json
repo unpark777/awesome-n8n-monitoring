@@ -1,0 +1,166 @@
+{
+  "name": "Invoice PDF Generator",
+  "nodes": [
+    {
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "position": [250, 300],
+      "parameters": {
+        "path": "invoice",
+        "httpMethod": "POST"
+      },
+      "typeVersion": 2,
+      "webhookId": "invoice-generator"
+    },
+    {
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "position": [450, 300],
+      "parameters": {
+        "jsCode": "const body = $input.item.json.body || $input.item.json;\nconst invoice = {\n  invoiceNumber: body.invoiceNumber || `INV-${Date.now()}`,\n  date: body.date || new Date().toISOString().split('T')[0],\n  dueDate: body.dueDate || '',\n  clientName: body.clientName || 'Client',\n  clientEmail: body.clientEmail || '',\n  clientAddress: body.clientAddress || '',\n  items: body.items || [],\n  currency: body.currency || 'USD',\n  notes: body.notes || ''\n};\n\nlet subtotal = 0;\ninvoice.items = invoice.items.map(item => {\n  const amount = (item.quantity || 1) * (item.unitPrice || 0);\n  subtotal += amount;\n  return { ...item, amount };\n});\n\nconst tax = body.taxRate ? subtotal * (body.taxRate / 100) : 0;\nconst total = subtotal + tax;\n\nreturn { json: { ...invoice, subtotal, tax, taxRate: body.taxRate || 0, total } };"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Generate HTML Invoice",
+      "type": "n8n-nodes-base.code",
+      "position": [650, 300],
+      "parameters": {
+        "jsCode": "const inv = $input.item.json;\nconst fmt = (n) => inv.currency === 'USD' ? `$${n.toFixed(2)}` : `${n.toFixed(2)} ${inv.currency}`;\n\nconst itemRows = inv.items.map(item =>\n  `<tr><td>${item.description || ''}</td><td style=\"text-align:center\">${item.quantity || 1}</td><td style=\"text-align:right\">${fmt(item.unitPrice || 0)}</td><td style=\"text-align:right\">${fmt(item.amount || 0)}</td></tr>`\n).join('');\n\nconst html = `<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>\nbody{font-family:Arial,sans-serif;margin:40px;color:#333}\n.header{display:flex;justify-content:space-between;margin-bottom:40px}\n.invoice-title{font-size:32px;font-weight:bold;color:#2563eb}\ntable{width:100%;border-collapse:collapse;margin:20px 0}\nth{background:#f1f5f9;padding:12px;text-align:left;border-bottom:2px solid #e2e8f0}\ntd{padding:10px 12px;border-bottom:1px solid #e2e8f0}\n.totals{text-align:right;margin-top:20px}\n.total-row{font-size:18px;font-weight:bold;color:#2563eb}\n.notes{margin-top:40px;padding:20px;background:#f8fafc;border-radius:8px}\n</style></head><body>\n<div class=\"header\"><div><div class=\"invoice-title\">INVOICE</div><div>#${inv.invoiceNumber}</div></div><div style=\"text-align:right\"><div>Date: ${inv.date}</div>${inv.dueDate ? `<div>Due: ${inv.dueDate}</div>` : ''}</div></div>\n<div><strong>Bill To:</strong><br>${inv.clientName}<br>${inv.clientAddress}</div>\n<table><thead><tr><th>Description</th><th style=\"text-align:center\">Qty</th><th style=\"text-align:right\">Unit Price</th><th style=\"text-align:right\">Amount</th></tr></thead><tbody>${itemRows}</tbody></table>\n<div class=\"totals\"><div>Subtotal: ${fmt(inv.subtotal)}</div>${inv.taxRate ? `<div>Tax (${inv.taxRate}%): ${fmt(inv.tax)}</div>` : ''}<div class=\"total-row\">Total: ${fmt(inv.total)}</div></div>\n${inv.notes ? `<div class=\"notes\"><strong>Notes:</strong><br>${inv.notes}</div>` : ''}\n</body></html>`;\n\nreturn { json: { ...inv, html } };"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Convert to PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [850, 300],
+      "parameters": {
+        "url": "https://api.html2pdf.app/v1/generate",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "html",
+              "value": "={{$json.html}}"
+            },
+            {
+              "name": "apiKey",
+              "value": "={{$env.HTML2PDF_API_KEY}}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Send Invoice Email",
+      "type": "n8n-nodes-base.emailSend",
+      "position": [1050, 200],
+      "parameters": {
+        "subject": "=Invoice {{$node['Validate Input'].json.invoiceNumber}} from Your Company",
+        "toEmail": "={{$node['Validate Input'].json.clientEmail}}",
+        "fromEmail": "billing@yourdomain.com",
+        "text": "=Please find attached your invoice #{{$node['Validate Input'].json.invoiceNumber}}.\n\nTotal: {{$node['Validate Input'].json.total}}\nDue Date: {{$node['Validate Input'].json.dueDate}}\n\nThank you for your business!",
+        "attachments": "data"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Report to RootBrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1050, 400],
+      "parameters": {
+        "url": "https://rootbrief.com/api/webhooks/free",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "template.execution"
+            },
+            {
+              "name": "template",
+              "value": "invoice-pdf-generator"
+            },
+            {
+              "name": "status",
+              "value": "success"
+            },
+            {
+              "name": "invoice_number",
+              "value": "={{$node['Validate Input'].json.invoiceNumber}}"
+            },
+            {
+              "name": "total",
+              "value": "={{$node['Validate Input'].json.total}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Generate HTML Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate HTML Invoice": {
+      "main": [
+        [
+          {
+            "node": "Convert to PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to PDF": {
+      "main": [
+        [
+          {
+            "node": "Send Invoice Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Report to RootBrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

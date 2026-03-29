@@ -1,0 +1,212 @@
+{
+  "name": "YouTube Upload Notifier + Script Generator",
+  "nodes": [
+    {
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [250, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "name": "YouTube Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [450, 300],
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/search",
+        "qs": {
+          "values": [
+            {
+              "name": "part",
+              "value": "snippet"
+            },
+            {
+              "name": "channelId",
+              "value": "={{$env.YOUTUBE_CHANNEL_ID}}"
+            },
+            {
+              "name": "order",
+              "value": "date"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            },
+            {
+              "name": "type",
+              "value": "video"
+            },
+            {
+              "name": "key",
+              "value": "={{$env.YOUTUBE_API_KEY}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    },
+    {
+      "name": "Filter New Videos",
+      "type": "n8n-nodes-base.code",
+      "position": [650, 300],
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst results = [];\nconst now = new Date();\nconst oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);\n\nfor (const item of items) {\n  const videos = item.json.items || [];\n  for (const video of videos) {\n    const publishedAt = new Date(video.snippet.publishedAt);\n    if (publishedAt > oneHourAgo) {\n      results.push({\n        json: {\n          videoId: video.id.videoId,\n          title: video.snippet.title,\n          description: video.snippet.description,\n          publishedAt: video.snippet.publishedAt,\n          thumbnail: video.snippet.thumbnails?.high?.url || ''\n        }\n      });\n    }\n  }\n}\n\nreturn results.length > 0 ? results : [{ json: { skip: true } }];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Check Skip",
+      "type": "n8n-nodes-base.if",
+      "position": [850, 300],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.skip}}",
+              "value2": true,
+              "operation": "notEqual"
+            }
+          ]
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "AI Script Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "position": [1050, 200],
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "content": "=Based on this YouTube video, generate a blog script draft.\n\nVideo Title: {{$json.title}}\nVideo Description: {{$json.description}}\n\nWrite a 500-word blog post that covers the key points of this video. Include:\n1. An engaging introduction\n2. 3-4 main sections with subheadings\n3. A conclusion with call-to-action\n\nFormat as clean HTML."
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "Save to Google Docs",
+      "type": "n8n-nodes-base.googleDocs",
+      "position": [1250, 200],
+      "parameters": {
+        "operation": "create",
+        "title": "=Blog Draft: {{$json.title}}",
+        "content": "={{$node['AI Script Generator'].json.message.content}}"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Report to RootBrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1250, 400],
+      "parameters": {
+        "url": "https://rootbrief.com/api/webhooks/free",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "template.execution"
+            },
+            {
+              "name": "template",
+              "value": "youtube-upload-notifier"
+            },
+            {
+              "name": "status",
+              "value": "success"
+            },
+            {
+              "name": "video_title",
+              "value": "={{$json.title}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "YouTube Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube Search": {
+      "main": [
+        [
+          {
+            "node": "Filter New Videos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter New Videos": {
+      "main": [
+        [
+          {
+            "node": "Check Skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Skip": {
+      "main": [
+        [
+          {
+            "node": "AI Script Generator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "AI Script Generator": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Docs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Report to RootBrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,159 @@
+{
+  "name": "Blog Post Auto-Publisher (RSS → AI Rewrite → WordPress)",
+  "nodes": [
+    {
+      "name": "RSS Feed Trigger",
+      "type": "n8n-nodes-base.rssTrigger",
+      "position": [250, 300],
+      "parameters": {
+        "feedUrl": "https://example.com/feed"
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "Filter New Posts",
+      "type": "n8n-nodes-base.if",
+      "position": [450, 300],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.title}}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "AI Rewrite",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "position": [650, 200],
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a professional blog writer. Rewrite the following article in a unique, engaging style. Keep the key facts but use original wording. Add a compelling introduction and conclusion.\n\nTitle: {{$json.title}}\n\nContent: {{$json.contentSnippet}}\n\nReturn JSON with fields: title, content (HTML), excerpt (2 sentences), tags (array of 3-5 keywords)."
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "position": [850, 200],
+      "parameters": {
+        "jsCode": "const raw = $input.item.json.message?.content || $input.item.json.text || '';\ntry {\n  const parsed = JSON.parse(raw);\n  return { json: parsed };\n} catch (e) {\n  return { json: { title: raw.substring(0, 100), content: raw, excerpt: '', tags: [] } };\n}"
+      },
+      "typeVersion": 2
+    },
+    {
+      "name": "Publish to WordPress",
+      "type": "n8n-nodes-base.wordpress",
+      "position": [1050, 200],
+      "parameters": {
+        "resource": "post",
+        "title": "={{$json.title}}",
+        "content": "={{$json.content}}",
+        "status": "draft",
+        "additionalFields": {
+          "excerpt": "={{$json.excerpt}}"
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "name": "Report to RootBrief",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1050, 400],
+      "parameters": {
+        "url": "https://rootbrief.com/api/webhooks/free",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "template.execution"
+            },
+            {
+              "name": "template",
+              "value": "blog-post-auto-publisher"
+            },
+            {
+              "name": "status",
+              "value": "success"
+            },
+            {
+              "name": "post_title",
+              "value": "={{$json.title}}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 4
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "RSS Feed Trigger": {
+      "main": [
+        [
+          {
+            "node": "Filter New Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter New Posts": {
+      "main": [
+        [
+          {
+            "node": "AI Rewrite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Rewrite": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Publish to WordPress",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Report to RootBrief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
